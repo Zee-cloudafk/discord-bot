@@ -1,36 +1,71 @@
-import { Client, GatewayIntentBits, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle } from 'discord.js';
-import dotenv from 'dotenv';
-dotenv.config();
+import { Client, GatewayIntentBits, Events, Collection } from "discord.js";
+import fs from "fs";
+import path from "path";
+import { askAI } from "./utils/ai.js";
+import "dotenv/config";
+
 
 const client = new Client({
-  intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages, GatewayIntentBits.MessageContent]
+  intents: [
+    GatewayIntentBits.Guilds,
+    GatewayIntentBits.GuildMessages,
+    GatewayIntentBits.MessageContent,
+  ],
 });
 
-client.once('ready', () => {
-  console.log(`Bot online sebagai ${client.user.tag}`);
+client.commands = new Collection();
+
+// === Load commands ===
+const commandsPath = path.resolve("commands");
+const files = fs.readdirSync(commandsPath);
+
+for (const file of files) {
+  if (!file.endsWith(".js")) continue;
+  const command = await import(`./commands/${file}`);
+
+  if (!command.default?.data || !command.default?.execute) {
+    console.log(`⚠ Skip: ${file}`);
+    continue;
+  }
+
+  client.commands.set(command.default.data.name, command.default);
+}
+
+client.once(Events.ClientReady, () => {
+  console.log(`🔥 Bot online sebagai ${client.user.tag}`);
 });
 
-client.on('messageCreate', async (message) => {
-  if (message.content === '!rules') {
-    const embed = new EmbedBuilder()
-      .setTitle('RULES SERVER')
-      .setColor('#2B2D31')
-      .setDescription(`
+// === Slash commands handler ===
+client.on(Events.InteractionCreate, async (interaction) => {
+  if (!interaction.isChatInputCommand()) return;
 
-*1. Chat di tempat yang sesuai.*
+  const command = client.commands.get(interaction.commandName);
+  if (!command) return;
 
-*2. No nsfw atau hal jorok.*
+  try {
+    await command.execute(interaction);
+  } catch (err) {
+    console.error(err);
+    if (interaction.deferred)
+      interaction.editReply("Error terjadi 😭");
+    else
+      interaction.reply("Error terjadi 😭");
+  }
+});
 
-*3. No scam.*
+// === Mention AI Chat ===
+client.on(Events.MessageCreate, async (message) => {
+  if (message.author.bot) return;
 
-*4. Follow discord tos.*
+  if (message.mentions.has(client.user)) {
+    const prompt = message.content.replace(`<@${client.user.id}>`, "").trim();
 
-*5. Jangan promosikan produk, layanan, atau server lain tanpa izin admin.*
+    if (!prompt) return message.reply("iya kenapa? 😗");
 
-*Thank You!*`);
-    
+    message.channel.sendTyping();
+    const reply = await askAI(message.author.id, prompt);
 
-  await message.channel.send({ embeds: [embed]});
+    message.reply(reply);
   }
 });
 
